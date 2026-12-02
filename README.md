@@ -28,10 +28,13 @@ Concrete protocol implementations live in companion packages:
 - **Models** — `DeviceDescriptor`, `ReadSpec` / `ReadResult` /
   `PayloadEnvelope`, `Command` / `CommandResult`, `TopicSpec`, all
   re-exported from `mcp_bundle`.
-- **PolicyEngine** — 6-stage pipeline (manifest version → capability
-  match → SafetyClass guard → bounds check → interlock → approval).
-- **Plan / Commit** — `planExecute(...)` returns a plan token; the
-  call is only sent on `commitExecute(token)`.
+- **PolicyEngine** — rule matching (priority order, ties keep the order of
+  the store; action / target prefix / actor role / safety class / transport)
+  → bounds check → rate limit (per rule, action and target) → interlock → approval.
+  Default decision applies when no rule matches.
+- **Plan / Commit** — `planEvaluate(...)` returns a plan; the command is
+  only sent on `commitExecute(planId, actorId)`. A plan the policy denied
+  cannot be committed, and a committed plan leaves an audit record.
 - **JobManager** — cooperative-cancel long-running operations
   surfaced as `io.list_jobs` / `io.get_job` / `io.cancel_job`.
 - **IoMetrics** — pluggable telemetry sink (`NoopIoMetrics` /
@@ -44,32 +47,84 @@ Concrete protocol implementations live in companion packages:
 ## Quick start
 
 ```dart
-import 'package:mcp_io/mcp_io.dart';
 import 'package:mcp_bundle/mcp_bundle.dart';
+import 'package:mcp_bundle/ports.dart' show StubIoPolicyPort;
+import 'package:mcp_io/mcp_io.dart';
 
-// 1) Build an adapter (one of the protocol packages above).
-final adapter = MyHttpAdapter(...);
+Future<void> wire(AdapterManifest manifest, IoDevicePort adapter) async {
+  // 1) The runtime owns registry, policy, audit, streaming, queue, jobs.
+  final runtime = IoRuntime(
+    policyPort: StubIoPolicyPort(),
+    auditPort: InMemoryAuditPort(),
+  );
+  await runtime.initialize();
 
-// 2) Wire it into the runtime.
-final runtime = IoRuntime();
-runtime.register('sensor-1', adapter);
+  // 2) Register an adapter (one of the protocol packages above) and
+  //    discover its devices.
+  await runtime.registry.registerAdapter(manifest, adapter);
+  await runtime.registry.discover();
 
-// 3) Drive it through the 4-Primitive surface.
-final result = await runtime.read(
-  deviceId: 'sensor-1',
-  spec: const ReadSpec(targets: ['/temperature']),
-);
-for (final item in result.items) {
-  print('${item.uri} → ${item.envelope?.payload.value}');
+  // 3) Drive it through the 4-Primitive surface. Reads are not policy
+  //    gated; execute goes through policy, audit and the command queue.
+  final result = await runtime.read(
+    const ReadSpec(targets: ['sensor-1/temperature']),
+  );
+  for (final item in result.items) {
+    final value = item.envelope?.payload.value;
+  }
+
+  final done = await runtime.execute(
+    const Command(action: 'set', target: 'io://sensor-1/valve'),
+    actor: const ActorContext(actorId: 'operator-1', role: 'operator'),
+  );
+
+  // 4) Subscribe for streaming reads.
+  final subscription = await runtime.subscribe(
+    const TopicSpec(uri: 'io://sensor-1/temperature', mode: TopicMode.poll),
+    consumerId: 'dashboard',
+  );
+  subscription.stream.listen((env) {
+    final value = env.payload.value;
+  });
 }
-
-// 4) Subscribe for streaming reads.
-final stream = runtime.subscribe(
-  deviceId: 'sensor-1',
-  spec: const TopicSpec(uri: '/temperature', mode: TopicMode.poll),
-);
-stream.listen((env) => print(env.payload.value));
 ```
+
+### Policy rules
+
+`PolicyRule` and `PolicyCondition` for device I/O come from
+`package:mcp_bundle/ports.dart`. The main `mcp_bundle` library exports a
+different `PolicyRule`; a file that imports both writes
+`import 'package:mcp_bundle/mcp_bundle.dart' hide PolicyRule, PolicyCondition;`.
+
+```dart
+import 'package:mcp_bundle/ports.dart' show PolicyRule, PolicyCondition;
+import 'package:mcp_io/mcp_io.dart';
+
+final policyPort = InMemoryIoPolicyPort(initialRules: const [
+  PolicyRule(
+    id: 'allow-operators',
+    name: 'Operators may set valves',
+    when: PolicyCondition(action: 'set', actorRoleIn: ['operator']),
+    allow: true,
+    priority: 10,
+  ),
+]);
+
+final runtime = IoRuntime(
+  policyPort: policyPort,
+  auditPort: InMemoryAuditPort(),
+);
+```
+
+The `io.*` MCP tools (`IoTools`) take `actorId` and `role` from their
+arguments: the host decides who may call them and must not pass a role the
+caller claims for itself.
+
+## Learn more
+
+- **Samples** — runnable examples: [github.com/makemind-academy](https://github.com/makemind-academy)
+- **Lessons** — step-by-step courses: [academy.makemind.dev](https://academy.makemind.dev)
+- **Magazine** — articles and case studies: [makemind.dev](https://makemind.dev)
 
 ## Support
 

@@ -1,3 +1,20 @@
+## [0.2.3] - 2026-12-02
+
+### Fixed
+- README shows where device-I/O policy rules come from:
+  `PolicyRule` / `PolicyCondition` are imported from
+  `package:mcp_bundle/ports.dart` (the main `mcp_bundle` library exports a
+  different `PolicyRule`), with an `InMemoryIoPolicyPort(initialRules: …)`
+  example. The package's own tests imported them from `src/`, the only
+  path a reader could copy.
+- Tests import the policy types through `package:mcp_bundle/ports.dart`.
+- README Quick Start uses the published `IoRuntime` API (it showed a
+  `register` call and a no-argument constructor that do not exist) and
+  describes the policy pipeline and plan / commit as implemented.
+
+### Changed
+- `mcp_bundle` floor raised to `^0.4.16` (expression integer literals are integers).
+
 ## [0.2.2] - 2026-06-25 - Import hygiene — use the public ports catalogue
 
 ### Changed

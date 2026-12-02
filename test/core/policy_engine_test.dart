@@ -1,6 +1,5 @@
 import 'package:mcp_bundle/mcp_bundle.dart' hide PolicyRule, PolicyCondition;
-// ignore: implementation_imports
-import 'package:mcp_bundle/src/ports/io_policy_port.dart'
+import 'package:mcp_bundle/ports.dart'
     show PolicyRule, PolicyCondition, PolicyConstraints, Bound, RateLimit,
     StubIoPolicyPort;
 import 'package:mcp_io/mcp_io.dart';
